@@ -1,0 +1,181 @@
+const http = require('http');
+const url = require('url');
+
+// In-memory storage for tasks
+let tasks = [];
+let nextId = 1;
+
+// Helper function to parse JSON body
+function parseBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk.toString();
+    });
+    req.on('end', () => {
+      try {
+        const data = body ? JSON.parse(body) : {};
+        resolve(data);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// Helper function to send JSON response
+function sendJSON(res, statusCode, data) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(data));
+}
+
+// Route handlers
+const handlers = {
+  // GET /tasks - Get all tasks
+  getAllTasks(req, res) {
+    sendJSON(res, 200, tasks);
+  },
+
+  // GET /tasks/:id - Get a specific task
+  getTaskById(req, res, id) {
+    const task = tasks.find(t => t.id === id);
+    if (!task) {
+      sendJSON(res, 404, { error: 'Task not found' });
+      return;
+    }
+    sendJSON(res, 200, task);
+  },
+
+  // POST /tasks - Create a new task
+  async createTask(req, res) {
+    try {
+      const body = await parseBody(req);
+      
+      // Validate required fields
+      if (!body.title || typeof body.title !== 'string' || body.title.trim() === '') {
+        sendJSON(res, 400, { error: 'Title is required and must be a non-empty string' });
+        return;
+      }
+
+      const newTask = {
+        id: nextId++,
+        title: body.title.trim(),
+        completed: body.completed === true // default to false if not provided
+      };
+
+      tasks.push(newTask);
+      sendJSON(res, 201, newTask);
+    } catch (error) {
+      sendJSON(res, 400, { error: 'Invalid JSON body' });
+    }
+  },
+
+  // PUT /tasks/:id - Update an existing task
+  async updateTask(req, res, id) {
+    const taskIndex = tasks.findIndex(t => t.id === id);
+    if (taskIndex === -1) {
+      sendJSON(res, 404, { error: 'Task not found' });
+      return;
+    }
+
+    try {
+      const body = await parseBody(req);
+      
+      // Update only provided fields
+      const updatedTask = { ...tasks[taskIndex] };
+      
+      if (body.title !== undefined) {
+        if (typeof body.title !== 'string' || body.title.trim() === '') {
+          sendJSON(res, 400, { error: 'Title must be a non-empty string' });
+          return;
+        }
+        updatedTask.title = body.title.trim();
+      }
+      
+      if (body.completed !== undefined) {
+        if (typeof body.completed !== 'boolean') {
+          sendJSON(res, 400, { error: 'Completed must be a boolean' });
+          return;
+        }
+        updatedTask.completed = body.completed;
+      }
+      
+      tasks[taskIndex] = updatedTask;
+      sendJSON(res, 200, updatedTask);
+    } catch (error) {
+      sendJSON(res, 400, { error: 'Invalid JSON body' });
+    }
+  },
+
+  // DELETE /tasks/:id - Delete a task
+  deleteTask(req, res, id) {
+    const taskIndex = tasks.findIndex(t => t.id === id);
+    if (taskIndex === -1) {
+      sendJSON(res, 404, { error: 'Task not found' });
+      return;
+    }
+
+    tasks.splice(taskIndex, 1);
+    sendJSON(res, 204, null); // No content
+  }
+};
+
+// Create the server
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = url.parse(req.url, true);
+  const pathname = parsedUrl.pathname;
+  const method = req.method;
+
+  // Set CORS headers for testing (optional)
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  // Handle preflight requests
+  if (method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  // Route: GET /tasks
+  if (method === 'GET' && pathname === '/tasks') {
+    handlers.getAllTasks(req, res);
+  }
+  // Route: GET /tasks/:id
+  else if (method === 'GET' && pathname.match(/^\/tasks\/\d+$/)) {
+    const id = parseInt(pathname.split('/')[2]);
+    handlers.getTaskById(req, res, id);
+  }
+  // Route: POST /tasks
+  else if (method === 'POST' && pathname === '/tasks') {
+    await handlers.createTask(req, res);
+  }
+  // Route: PUT /tasks/:id
+  else if (method === 'PUT' && pathname.match(/^\/tasks\/\d+$/)) {
+    const id = parseInt(pathname.split('/')[2]);
+    await handlers.updateTask(req, res, id);
+  }
+  // Route: DELETE /tasks/:id
+  else if (method === 'DELETE' && pathname.match(/^\/tasks\/\d+$/)) {
+    const id = parseInt(pathname.split('/')[2]);
+    handlers.deleteTask(req, res, id);
+  }
+  // 404 - Route not found
+  else {
+    sendJSON(res, 404, { error: 'Route not found' });
+  }
+});
+
+// Start the server
+const PORT = 3000;
+server.listen(PORT, () => {
+  console.log(`To-Do List Server running on http://localhost:${PORT}`);
+  console.log('\nAvailable endpoints:');
+  console.log('  GET    /tasks           - Get all tasks');
+  console.log('  GET    /tasks/:id       - Get a specific task');
+  console.log('  POST   /tasks           - Create a new task');
+  console.log('  PUT    /tasks/:id       - Update a task');
+  console.log('  DELETE /tasks/:id       - Delete a task');
+});
